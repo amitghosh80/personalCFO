@@ -1,0 +1,195 @@
+"use client";
+
+import { useCallback, useState } from "react";
+import { useDropzone } from "react-dropzone";
+import { uploadMortgageStatements } from "@/lib/api";
+import type { MortgageStatementFileResult } from "@/lib/types";
+
+const MAX_FILES = 10;
+
+type FileStatus = "ready" | "uploading" | "done" | "error" | "needs_review";
+
+interface FileEntry {
+  file: File;
+  id: string;
+  status: FileStatus;
+  message?: string;
+}
+
+const rid = () => Math.random().toString(36).slice(2);
+
+const MISSING_FIELD_LABELS: Record<string, string> = {
+  statement_date: "statement date",
+  loan_balance: "loan balance",
+  principal_paid: "principal paid",
+  interest_paid: "interest paid",
+  escrow_paid: "escrow (taxes & insurance) paid",
+  payment_amount: "payment amount",
+};
+
+function summarize(r: MortgageStatementFileResult): { status: FileStatus; message: string } {
+  if (r.error) return { status: "error", message: r.error };
+  const missing = r.missing_fields ?? [];
+  if (missing.length > 0) {
+    const labels = missing.map((f) => MISSING_FIELD_LABELS[f] ?? f).join(", ");
+    return { status: "needs_review", message: `Couldn't read: ${labels} — edit below` };
+  }
+  return { status: "done", message: `${r.servicer ?? "Statement"} · ${r.statement_date}` };
+}
+
+export default function MortgageStatementUploader({
+  homeId,
+  onUploaded,
+}: {
+  homeId: number;
+  onUploaded: () => void;
+}) {
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const onDrop = useCallback((accepted: File[]) => {
+    setError(null);
+    setFiles((prev) => {
+      const current = prev.filter((f) => f.status !== "error").length;
+      const slots = Math.max(0, MAX_FILES - current);
+      const add: FileEntry[] = accepted.slice(0, slots).map((f) => ({
+        file: f,
+        id: rid(),
+        status: "ready",
+      }));
+      return [...prev, ...add];
+    });
+  }, []);
+
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop,
+    accept: { "application/pdf": [".pdf"] },
+    maxSize: 20 * 1024 * 1024,
+    disabled: uploading,
+    onDropRejected: (rejected) => {
+      const errs: FileEntry[] = rejected.map((r) => ({
+        file: r.file,
+        id: rid(),
+        status: "error",
+        message: r.errors.map((e) => e.message).join(", "),
+      }));
+      setFiles((prev) => [...prev, ...errs]);
+    },
+  });
+
+  const removeFile = (id: string) => setFiles((prev) => prev.filter((f) => f.id !== id));
+  const uploadable = files.filter((f) => f.status === "ready");
+
+  const handleUpload = async () => {
+    if (!uploadable.length) return;
+    setUploading(true);
+    setError(null);
+    setFiles((prev) => prev.map((f) => (f.status === "ready" ? { ...f, status: "uploading" } : f)));
+    try {
+      const result = await uploadMortgageStatements(homeId, uploadable.map((f) => f.file));
+      const byName = new Map(result.file_results.map((r) => [r.file, r]));
+      setFiles((prev) =>
+        prev.map((f) => {
+          if (f.status !== "uploading") return f;
+          const r = byName.get(f.file.name);
+          if (!r) return { ...f, status: "error", message: "No result returned" };
+          const { status, message } = summarize(r);
+          return { ...f, status, message };
+        })
+      );
+      onUploaded();
+    } catch (e) {
+      setFiles((prev) =>
+        prev.map((f) => (f.status === "uploading" ? { ...f, status: "error", message: "Upload failed" } : f))
+      );
+      setError(e instanceof Error ? e.message : "Upload failed. Please try again.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div
+        {...getRootProps()}
+        className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors select-none ${
+          uploading ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+        } ${
+          isDragActive ? "border-blue-500 bg-blue-50" : "border-gray-300 bg-white hover:border-gray-400 hover:bg-gray-50"
+        }`}
+      >
+        <input {...getInputProps()} />
+        <div className="text-3xl mb-2">📄</div>
+        <p className="text-gray-700 font-medium text-sm">
+          {isDragActive ? "Drop your statement here" : "Drag & drop a mortgage statement PDF"}
+        </p>
+        <p className="text-xs text-gray-400 mt-1">PDF only · up to 20MB each</p>
+      </div>
+
+      {files.length > 0 && (
+        <ul className="space-y-2">
+          {files.map(({ file, id, status, message }) => (
+            <li
+              key={id}
+              className={`flex items-center justify-between border rounded-lg px-4 py-3 ${
+                status === "error"
+                  ? "bg-red-50 border-red-200"
+                  : status === "needs_review"
+                  ? "bg-amber-50 border-amber-200"
+                  : status === "done"
+                  ? "bg-green-50 border-green-200"
+                  : "bg-white border-gray-200"
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="text-lg shrink-0">
+                  {status === "uploading" ? (
+                    <span className="inline-block h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                  ) : status === "done" ? (
+                    "✅"
+                  ) : status === "needs_review" ? (
+                    "⚠️"
+                  ) : status === "error" ? (
+                    "❌"
+                  ) : (
+                    "📕"
+                  )}
+                </span>
+                <span className="text-sm font-medium text-gray-800 truncate">{file.name}</span>
+                <span className={`text-xs shrink-0 ${status === "error" ? "text-red-600" : "text-gray-500"}`}>
+                  {status === "uploading" ? "Uploading…" : message}
+                </span>
+              </div>
+              {status !== "uploading" && (
+                <button
+                  onClick={() => removeFile(id)}
+                  className="shrink-0 flex items-center justify-center h-6 w-6 rounded-full text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors ml-4 text-lg leading-none"
+                  aria-label="Remove file"
+                >
+                  ×
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {error && (
+        <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-3">{error}</p>
+      )}
+
+      <button
+        onClick={handleUpload}
+        disabled={!uploadable.length || uploading}
+        className="w-full py-3 rounded-xl font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+      >
+        {uploading
+          ? "Processing statements…"
+          : uploadable.length
+          ? `Upload ${uploadable.length} file${uploadable.length > 1 ? "s" : ""}`
+          : "Select a statement to upload"}
+      </button>
+    </div>
+  );
+}

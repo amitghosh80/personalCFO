@@ -1,6 +1,7 @@
 from datetime import date as DateType
 from sqlmodel import Session, select
 from ..models.transaction import Transaction, TransactionType
+from ..models.home import MortgageStatement
 
 
 def is_duplicate(
@@ -50,3 +51,21 @@ def existing_job_for_file(session: Session, user_id: int, source_file_hash: str)
         .order_by(Transaction.id.desc())
     ).first()
     return row.import_job_id if row else None
+
+
+def is_duplicate_mortgage_statement(
+    session: Session, home_id: int, statement_date: DateType, source_file_hash: str
+) -> bool:
+    """True if a statement for this home already exists for this statement
+    date, or this exact file (by content hash) was already uploaded for this
+    home — covers both re-uploading the same PDF and re-uploading a different
+    file that happens to cover the same billing period."""
+    statement = (
+        select(MortgageStatement)
+        .where(MortgageStatement.home_id == home_id)
+        .where(
+            (MortgageStatement.statement_date == statement_date)
+            | (MortgageStatement.source_file_hash == source_file_hash)
+        )
+    )
+    return session.exec(statement).first() is not None

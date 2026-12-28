@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # one demo user id), to bound Anthropic API cost from a public, unauthenticated
     # chat surface.
     sandbox_chat_daily_limit: int = 200
+    # Home Wealth module: automated current-home-value lookups via RentCast
+    # (https://rentcast.io). Empty key disables the automated estimate endpoint
+    # — manual value entry always works regardless.
+    rentcast_api_key: str = ""
 
     class Config:
         env_file = ".env"

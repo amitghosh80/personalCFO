@@ -10,12 +10,26 @@ from datetime import date
 from sqlmodel import Session
 
 from ..config import get_settings
-from .analytics import TOOLS, data_coverage, dispatch_tool, uncategorized_status
+from .analytics import TOOLS as _ANALYTICS_TOOLS, data_coverage, dispatch_tool as _dispatch_analytics_tool, uncategorized_status
+from .home_equity_service import TOOLS as _HOME_TOOLS, TOOL_NAMES as _HOME_TOOL_NAMES, dispatch_tool as _dispatch_home_tool
+
+TOOLS = _ANALYTICS_TOOLS + _HOME_TOOLS
+
+
+def dispatch_tool(session: Session, user_id: int, name: str, tool_input: dict, today: date | None = None) -> dict:
+    if name in _HOME_TOOL_NAMES:
+        return _dispatch_home_tool(session, user_id, name, tool_input, today)
+    return _dispatch_analytics_tool(session, user_id, name, tool_input, today)
 
 SYSTEM_PROMPT = """You are the analyst inside a personal finance app. You answer \
-questions about the user's imported bank and card transactions.
+questions about the user's imported bank and card transactions, and — if they've \
+added one — their home's equity and mortgage.
 
 Rules you must follow:
+- For questions about whether a house is "profitable", home equity, mortgage payoff \
+progress, or home value, use home_equity_summary or home_equity_timeline. If those \
+tools return an error saying no home has been added, tell the user to add one in \
+the Home section rather than guessing at numbers.
 - State only numbers returned by the tools. Never estimate, guess, or use outside \
 knowledge to fill gaps. If you didn't get a number from a tool, you don't have it.
 - Always anchor an answer to its period and scope, e.g. "In Q1 2026, across all \

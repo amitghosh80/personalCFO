@@ -464,3 +464,104 @@ export interface FeedbackResponse {
   id: number;
   created_at: string;
 }
+
+// ─── Home Wealth ────────────────────────────────────────────────────────────
+
+export interface Home {
+  id: number;
+  nickname: string;
+  purchase_price: number;
+  purchase_date: string;
+  down_payment: number;
+  closing_costs: number;
+  original_loan_amount: number;
+  interest_rate_pct: number;
+  loan_term_months: number;
+  created_at: string;
+}
+
+export interface HomeInput {
+  nickname: string;
+  purchase_price: number;
+  purchase_date: string;
+  down_payment: number;
+  closing_costs: number;
+  original_loan_amount: number;
+  interest_rate_pct: number;
+  loan_term_months: number;
+}
+
+export interface MortgageStatement {
+  id: number;
+  home_id: number;
+  statement_date: string;
+  servicer: string | null;
+  loan_balance: number;
+  principal_paid: number;
+  interest_paid: number;
+  escrow_paid: number;
+  payment_amount: number | null;
+  parse_confidence: number;
+}
+
+export interface MortgageStatementFileResult {
+  file: string;
+  error?: string;
+  already_imported?: boolean;
+  statement_id?: number;
+  servicer?: string | null;
+  statement_date?: string;
+  confidence?: number;
+  missing_fields?: string[];
+}
+
+export interface MortgageStatementUploadResult {
+  file_results: MortgageStatementFileResult[];
+}
+
+export interface HomeValueEstimate {
+  id: number;
+  estimated_date: string;
+  value: number;
+  source: "manual" | "rentcast";
+}
+
+export interface HomeEquityPoint {
+  date: string;
+  home_value: number;
+  loan_balance: number;
+  equity: number;
+  cumulative_cash_spent: number;
+  down_payment: number;
+  closing_costs: number;
+  cumulative_interest_paid: number;
+  cumulative_escrow_paid: number;
+  net_gain: number;
+}
+
+export interface HomeCashSpentBreakdown {
+  down_payment: number;
+  closing_costs: number;
+  interest_paid: number;
+  escrow_paid: number;
+}
+
+export interface HomeEquitySummary {
+  home_id: number;
+  nickname: string;
+  as_of: string;
+  home_value: number;
+  loan_balance: number;
+  equity: number;
+  total_cash_spent: number;
+  cash_spent_breakdown: HomeCashSpentBreakdown;
+  net_gain: number;
+  roi_pct: number | null;
+  statements_count: number;
+  has_value_estimate: boolean;
+}
+
+export interface HomeEquityTimeline {
+  summary: HomeEquitySummary;
+  timeline: HomeEquityPoint[];
+}

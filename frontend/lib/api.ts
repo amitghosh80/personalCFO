@@ -6,8 +6,14 @@ import type {
   FeedbackResponse,
   FinancialProfile,
   FinancialVitals,
+  Home,
+  HomeEquityTimeline,
+  HomeInput,
+  HomeValueEstimate,
   ImportSummary,
   MerchantRule,
+  MortgageStatement,
+  MortgageStatementUploadResult,
   Observation,
   TaxonomyResponse,
   Transaction,
@@ -373,4 +379,107 @@ export async function submitFeedback(
   if (attachment) form.append("attachment", attachment);
   const res = await apiFetch("/api/feedback", { method: "POST", body: form });
   return handleResponse<FeedbackResponse>(res);
+}
+
+// ─── Home Wealth ────────────────────────────────────────────────────────────
+
+export async function getHomes(): Promise<Home[]> {
+  const res = await apiFetch("/api/homes");
+  return handleResponse<Home[]>(res);
+}
+
+export async function getHome(homeId: number): Promise<Home> {
+  const res = await apiFetch(`/api/homes/${homeId}`);
+  return handleResponse<Home>(res);
+}
+
+export async function createHome(input: HomeInput): Promise<Home> {
+  const res = await apiFetch("/api/homes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return handleResponse<Home>(res);
+}
+
+export async function updateHome(homeId: number, input: Partial<HomeInput>): Promise<Home> {
+  const res = await apiFetch(`/api/homes/${homeId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return handleResponse<Home>(res);
+}
+
+export async function deleteHome(homeId: number): Promise<{ deleted: boolean }> {
+  const res = await apiFetch(`/api/homes/${homeId}`, { method: "DELETE" });
+  return handleResponse(res);
+}
+
+export async function uploadMortgageStatements(
+  homeId: number,
+  files: File[]
+): Promise<MortgageStatementUploadResult> {
+  const form = new FormData();
+  files.forEach((f) => form.append("files", f));
+  const res = await apiFetch(`/api/homes/${homeId}/mortgage-statements`, {
+    method: "POST",
+    body: form,
+  });
+  return handleResponse<MortgageStatementUploadResult>(res);
+}
+
+export async function getMortgageStatements(homeId: number): Promise<MortgageStatement[]> {
+  const res = await apiFetch(`/api/homes/${homeId}/mortgage-statements`);
+  return handleResponse<MortgageStatement[]>(res);
+}
+
+export async function updateMortgageStatement(
+  homeId: number,
+  statementId: number,
+  patch: Partial<{
+    statement_date: string;
+    servicer: string;
+    loan_balance: number;
+    principal_paid: number;
+    interest_paid: number;
+    escrow_paid: number;
+    payment_amount: number;
+  }>
+): Promise<MortgageStatement> {
+  const res = await apiFetch(`/api/homes/${homeId}/mortgage-statements/${statementId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  return handleResponse<MortgageStatement>(res);
+}
+
+export async function addHomeValueEstimate(
+  homeId: number,
+  estimatedDate: string,
+  value: number
+): Promise<HomeValueEstimate> {
+  const res = await apiFetch(`/api/homes/${homeId}/value-estimates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ estimated_date: estimatedDate, value }),
+  });
+  return handleResponse<HomeValueEstimate>(res);
+}
+
+export async function fetchAutomatedHomeValue(
+  homeId: number,
+  address: string
+): Promise<HomeValueEstimate> {
+  const res = await apiFetch(
+    `/api/homes/${homeId}/value-estimates/auto?address=${encodeURIComponent(address)}`,
+    { method: "POST" }
+  );
+  return handleResponse<HomeValueEstimate>(res);
+}
+
+export async function getHomeEquityTimeline(homeId: number): Promise<HomeEquityTimeline> {
+  const res = await apiFetch(`/api/homes/${homeId}/equity-timeline`);
+  return handleResponse<HomeEquityTimeline>(res);
 }

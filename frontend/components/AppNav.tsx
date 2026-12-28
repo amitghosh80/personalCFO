@@ -44,12 +44,23 @@ function AskCfoIcon() {
   return <img src="/askcfo-icon.png" alt="" className="h-5 w-5 shrink-0 rounded-sm" />;
 }
 
+function HomeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className="h-5 w-5 shrink-0">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3.5 11.5 12 4l8.5 7.5" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M5.5 9.5V20h13V9.5" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M10 20v-6h4v6" />
+    </svg>
+  );
+}
+
 const IMPORT_LINK = { href: "/app", label: "Import", Icon: ImportIcon };
 const OVERVIEW_LINK = { href: "/summary", label: "Overview", Icon: OverviewIcon };
 
 const REST_LINKS = [
   { href: "/transactions", label: "Transactions", Icon: TransactionsIcon },
   { href: "/uncategorized", label: "Review Queue", Icon: ReviewQueueIcon },
+  { href: "/home", label: "Home", Icon: HomeIcon },
   { href: "/chat", label: "Ask CFO", Icon: AskCfoIcon },
 ];
 
