@@ -6,12 +6,14 @@ spend comparison is always recomputed, never stored, so it stays correct
 after re-imports or category edits."""
 import calendar as _cal
 import json
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from sqlmodel import Session, select
 
 from ..models.savings_goal import SavingsGoal
 from .encryption import decrypt, encrypt
+from .profile_engine import fee_subtype
 from .recommendation_engine import (
     _commitment_txn_ids,
     _habit_predicate,
@@ -96,12 +98,13 @@ def accept(session: Session, user_id: int, key: str, today: date | None = None) 
 
     baseline = card.get("recent_monthly")
     target = card.get("target_monthly")
-    if baseline is None and "merchants" in card:
-        # Subscription-overlap cards have no recent/target-monthly pair — the
-        # "target" IS the estimated saving (the cheapest subscription's own
-        # price); "baseline" is what the whole overlapping group costs today.
-        baseline = sum(m["monthly_equivalent"] for m in card["merchants"])
-        target = card["estimated_monthly_saving"]
+    if baseline is None and "groups" in card:
+        # The combined subscriptions card has no recent/target-monthly pair —
+        # baseline is what every overlapping merchant costs today, across all
+        # groups; target is baseline minus the saving (drop the cheapest in
+        # each group, keep paying for the rest).
+        baseline = sum(m["monthly_equivalent"] for g in card["groups"] for m in g["merchants"])
+        target = baseline - card["estimated_monthly_saving"]
     if target is None:
         target = baseline - card["estimated_monthly_saving"] if baseline is not None else None
 
@@ -198,6 +201,10 @@ def _pattern_txns_for_key(ledger: list[dict], key: str, commitment_ids: set[int]
             and t["expense_subcategory"] == "rideshare"
             and t["id"] not in commitment_ids
         ]
+    if key == "fees":
+        # Fee transactions are never commitment-eligible (not in
+        # _COMMITMENT_ELIGIBLE_CATEGORIES), so no exclusion needed here.
+        return [t for t in ledger if t["type"] == TransactionType.debit and fee_subtype(t["description"])]
     if key.startswith("habit:"):
         name = key.split(":", 1)[1]
         if name not in {n for n, _ in _HABITS}:
@@ -217,19 +224,26 @@ def actual_monthly_spend(session: Session, user_id: int, key: str, year_month: s
     imported for an account that matters to this pattern)."""
     ledger = load_ledger(session, user_id)
 
-    if key.startswith("subscriptions:"):
-        service_type = key.split(":", 1)[1]
+    if key == "subscriptions":
+        # Evergreen, not month-windowed: re-measure the current total cost of
+        # every still-qualifying overlap group (>=2 distinct merchants) right
+        # now. A group that's been resolved down to one merchant drops out of
+        # the total entirely — that overlap no longer exists, by definition.
         commitments = detect_commitments(ledger, today)
-        matching = []
+        by_type: dict[str, list[dict]] = defaultdict(list)
         for c in commitments:
             if c["category"] != "subscriptions":
                 continue
             desc = c["occurrences"][-1]["description"] if c["occurrences"] else c["merchant"]
-            if subscription_service_type(desc) == service_type:
-                matching.append(c)
-        if not matching:
-            return None
-        return sum(c["monthly_equivalent"] for c in matching)
+            service_type = subscription_service_type(desc)
+            if service_type:
+                by_type[service_type].append(c)
+        total = 0.0
+        for group in by_type.values():
+            distinct = {c["merchant_key"]: c for c in group}
+            if len(distinct) >= 2:
+                total += sum(c["monthly_equivalent"] for c in distinct.values())
+        return total
 
     commitment_ids = _commitment_txn_ids(ledger, today)
     pattern_txns = _pattern_txns_for_key(ledger, key, commitment_ids)

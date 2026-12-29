@@ -50,15 +50,7 @@ export default function LedgerSummary() {
 
       <FinancialProfile />
 
-      {!empty && (
-        <SectionCard
-          title="Ways to spend less"
-          description="Specific, evidence-backed suggestions from your own spending."
-          accent="amber"
-        >
-          <WaysToSpendLess />
-        </SectionCard>
-      )}
+      {!empty && <WaysToSpendLess />}
 
       {insights.length > 0 && (
         <SectionCard

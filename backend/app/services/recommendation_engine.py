@@ -1,11 +1,17 @@
 """Savings Recommendations engine (AMI-87).
 
 Deterministic, evidence-based spending-pattern detection over the user's own
-transactions: dining, subscription overlap, rideshare, and frequent small
-purchases (coffee/delivery/convenience/marketplace). Every number traces back
-to `supporting_transactions` — nothing here uses outside prices or generic
-budgeting advice. `today` is always injectable so results are reproducible in
-tests.
+transactions: dining, subscription overlap, rideshare, frequent small
+purchases (coffee/delivery/convenience/marketplace), and avoidable fees &
+interest. Every number traces back to `supporting_transactions` — nothing
+here uses outside prices or generic budgeting advice. `today` is always
+injectable so results are reproducible in tests.
+
+A candidate only becomes a recommendation once it clears a materiality gate:
+its saving must meet an absolute dollar floor AND be at least 1% of the
+user's own total monthly spend (see `_clears_materiality`). A technically
+correct but trivial find (e.g. a $7.99/month subscription swap) is suppressed
+rather than shown — see the spec's revision note for why.
 
 This module never touches the `savings_goal` table; `get_recommendations`
 returns suggestions only. Goal tracking (accept/dismiss/tracker state) lives
@@ -21,12 +27,17 @@ from sqlmodel import Session
 
 from ..config import get_settings
 from ..models.transaction import TransactionType
-from .analytics import load_ledger, month_completeness, uncategorized_status
+from .analytics import is_spending_txn, load_ledger, month_completeness, uncategorized_status
 from .expense_categorizer import is_delivery_order, subscription_service_type
-from .profile_engine import detect_commitments
+from .profile_engine import FEE_SUBTYPE_DISPLAY, detect_commitments, fee_subtype
 
-_MIN_SAVING = 15.0
-_MIN_SAVING_SUBSCRIPTION = 5.0
+# Materiality: a candidate must clear BOTH the absolute floor AND the
+# relative-to-spend floor before it ever becomes a recommendation. A flat
+# dollar floor alone let a $7.99/month subscription swap surface as someone's
+# only suggestion — technically valid, but not worth anyone's attention.
+_MIN_SAVING = 30.0
+_MIN_SAVING_SUBSCRIPTION = 10.0
+_RELATIVE_SAVING_PCT = 0.01  # 1% of the user's own total monthly spend
 _CONFIDENCE_FLOOR = 0.55
 _MAX_CARDS = 3
 
@@ -88,12 +99,32 @@ def _commitment_txn_ids(ledger: list[dict], today: date) -> set[int]:
     return {tid for c in commitments for tid in c["supporting_transaction_ids"]}
 
 
+def _total_monthly_spend(ledger: list[dict], window: list[str]) -> float:
+    """Average real spending (is_spending_txn) per month across `window` — the
+    denominator for the relative materiality floor. Uses the global eligible
+    window for every pattern, so one spend level anchors the whole feature
+    rather than drifting per-pattern."""
+    if not window:
+        return 0.0
+    totals: dict[str, float] = defaultdict(float)
+    for t in ledger:
+        if t["month"] in window and is_spending_txn(t):
+            totals[t["month"]] += t["amount"]
+    return statistics.mean(totals.get(m, 0.0) for m in window)
+
+
+def _clears_materiality(saving: float, min_absolute: float, total_monthly_spend: float) -> bool:
+    """A candidate must clear the absolute floor AND be at least 1% of the
+    user's own total monthly spend — whichever is bigger wins, both apply."""
+    return saving >= min_absolute and saving >= _RELATIVE_SAVING_PCT * total_monthly_spend
+
+
 def _score_confidence(months_available: int, n_supporting: int, pct_uncat: float, method: str) -> float:
     pts = 0.0
     pts += 0.30 if months_available >= 6 else (0.15 if months_available >= 3 else 0.0)
     pts += 0.25 if n_supporting >= 8 else (0.15 if n_supporting >= 4 else 0.0)
     pts += 0.25 if pct_uncat < 0.05 else (0.15 if pct_uncat <= 0.10 else 0.0)
-    pts += 0.20 if method in ("lower_month", "subscription_price") else 0.10
+    pts += 0.20 if method in ("lower_month", "subscription_price", "full_elimination") else 0.10
     return min(pts, 1.0)
 
 
@@ -151,6 +182,7 @@ def _build_pattern_card(
     window: list[str],
     pct_uncat: float,
     min_saving: float,
+    total_monthly_spend: float,
 ) -> dict | None:
     """Shared estimate/confidence/copy logic for dining, rideshare, and the
     four frequent-purchase habits."""
@@ -167,7 +199,7 @@ def _build_pattern_card(
     estimate = _lower_month_estimate(monthly_totals, window)
     if estimate is None:
         estimate = _fewer_purchases_estimate(recent_txns, len(recent_months))
-    if estimate is None or estimate["saving"] < min_saving:
+    if estimate is None or not _clears_materiality(estimate["saving"], min_saving, total_monthly_spend):
         return None
 
     supporting = (
@@ -215,7 +247,8 @@ def _build_pattern_card(
 # ─── Pattern detectors ─────────────────────────────────────────────────────────
 
 def _dining_candidate(
-    ledger: list[dict], global_eligible: list[str], pct_uncat: float, commitment_ids: set[int]
+    ledger: list[dict], global_eligible: list[str], pct_uncat: float, commitment_ids: set[int],
+    total_monthly_spend: float,
 ) -> dict | None:
     pattern_txns_all = [
         t for t in ledger
@@ -234,7 +267,9 @@ def _dining_candidate(
     if len(recent_txns) / len(recent_months) < _MIN_DINING_VISITS_PER_MONTH:
         return None
 
-    card = _build_pattern_card("dining", "dining", "Dining out", pattern_txns_all, window, pct_uncat, _MIN_SAVING)
+    card = _build_pattern_card(
+        "dining", "dining", "Dining out", pattern_txns_all, window, pct_uncat, _MIN_SAVING, total_monthly_spend
+    )
     if card is None:
         return None
 
@@ -254,7 +289,8 @@ def _dining_candidate(
 
 
 def _rideshare_candidate(
-    ledger: list[dict], global_eligible: list[str], pct_uncat: float, commitment_ids: set[int]
+    ledger: list[dict], global_eligible: list[str], pct_uncat: float, commitment_ids: set[int],
+    total_monthly_spend: float,
 ) -> dict | None:
     pattern_txns_all = [
         t for t in ledger
@@ -273,7 +309,9 @@ def _rideshare_candidate(
     if len(recent_txns) / len(recent_months) < _MIN_RIDES_PER_MONTH:
         return None
 
-    card = _build_pattern_card("rideshare", "rideshare", "Rideshare", pattern_txns_all, window, pct_uncat, _MIN_SAVING)
+    card = _build_pattern_card(
+        "rideshare", "rideshare", "Rideshare", pattern_txns_all, window, pct_uncat, _MIN_SAVING, total_monthly_spend
+    )
     if card is None:
         return None
 
@@ -317,7 +355,8 @@ def _habit_predicate(name: str, t: dict) -> bool:
 
 
 def _habit_candidates(
-    ledger: list[dict], global_eligible: list[str], pct_uncat: float, commitment_ids: set[int]
+    ledger: list[dict], global_eligible: list[str], pct_uncat: float, commitment_ids: set[int],
+    total_monthly_spend: float,
 ) -> list[dict]:
     candidates = []
     for name, noun in _HABITS:
@@ -339,13 +378,23 @@ def _habit_candidates(
             if statistics.median(t["amount"] for t in recent_txns) > _HABIT_MEDIAN_CAP:
                 continue
 
-        card = _build_pattern_card(f"habit:{name}", "habit", noun, pattern_txns_all, window, pct_uncat, _MIN_SAVING)
+        card = _build_pattern_card(
+            f"habit:{name}", "habit", noun, pattern_txns_all, window, pct_uncat, _MIN_SAVING, total_monthly_spend
+        )
         if card:
             candidates.append(card)
     return candidates
 
 
-def _subscription_candidates(ledger: list[dict], today: date, pct_uncat: float) -> list[dict]:
+def _subscriptions_candidate(
+    ledger: list[dict], today: date, pct_uncat: float, total_monthly_spend: float
+) -> dict | None:
+    """One combined card summing every qualifying overlap group (≥2 distinct
+    merchants of the same service type), not one card per type — a user with
+    three small overlaps should see the whole opportunity, not just the
+    biggest slice of it. The materiality gate applies to the SUM; an
+    individual group's own saving may be below the gate and still count
+    toward the total."""
     commitments = detect_commitments(ledger, today)
     sub_commitments = [c for c in commitments if c["category"] == "subscriptions"]
 
@@ -356,7 +405,7 @@ def _subscription_candidates(ledger: list[dict], today: date, pct_uncat: float) 
         if service_type:
             by_type[service_type].append(c)
 
-    candidates = []
+    groups = []
     for service_type, group in by_type.items():
         distinct = {c["merchant_key"]: c for c in group}
         if len(distinct) < 2:
@@ -364,47 +413,132 @@ def _subscription_candidates(ledger: list[dict], today: date, pct_uncat: float) 
         merchants = sorted(distinct.values(), key=lambda c: c["monthly_equivalent"])
         cheapest = merchants[0]
         saving = cheapest["monthly_equivalent"]
-        if saving < _MIN_SAVING_SUBSCRIPTION:
-            continue
-
         supporting_ids = [tid for c in merchants for tid in c["supporting_transaction_ids"]]
         months_available = len({occ["date"][:7] for c in merchants for occ in c["occurrences"]})
         confidence = _score_confidence(months_available, len(supporting_ids), pct_uncat, "subscription_price")
-        if confidence < _CONFIDENCE_FLOOR:
-            continue
-
-        type_display = service_type.replace("_", " ").title()
-        listing = ", ".join(
-            f"{c['merchant']} (${c['amount_per_period']:.2f}/{c['cadence']})" for c in merchants
-        )
-        candidates.append({
-            "key": f"subscriptions:{service_type}",
-            "family": "subscriptions",
-            "method": "subscription_price",
+        groups.append({
             "service_type": service_type,
-            "title": f"{type_display} subscriptions: about ${saving:.2f}/month less",
-            "explanation": (
-                f"You're paying for {len(merchants)} {type_display.lower()} subscriptions: {listing}. "
-                f"The cheapest, {cheapest['merchant']}, costs ${saving:.2f}/month (${saving * 12:.2f}/year)."
-            ),
-            "merchants": [
-                {"merchant": c["merchant"], "monthly_equivalent": c["monthly_equivalent"], "cadence": c["cadence"]}
-                for c in merchants
-            ],
-            "estimated_monthly_saving": round(saving, 2),
-            "estimated_annual_saving": round(saving * 12, 2),
-            "period": None,
-            "confidence": round(confidence, 2),
-            "confidence_label": _conf_label(confidence),
-            "supporting_transactions": supporting_ids,
+            "merchants": merchants,
+            "cheapest": cheapest,
+            "saving": saving,
+            "confidence": confidence,
+            "supporting_ids": supporting_ids,
         })
-    return candidates
+
+    if not groups:
+        return None
+
+    total_saving = sum(g["saving"] for g in groups)
+    if not _clears_materiality(total_saving, _MIN_SAVING_SUBSCRIPTION, total_monthly_spend):
+        return None
+
+    # Saving-weighted average — a combined card is only as confident as the
+    # mix of its parts, not just its strongest group.
+    combined_confidence = sum(g["confidence"] * g["saving"] for g in groups) / total_saving
+    if combined_confidence < _CONFIDENCE_FLOOR:
+        return None
+
+    groups_sorted = sorted(groups, key=lambda g: g["saving"], reverse=True)
+    explanation_parts = []
+    for g in groups_sorted:
+        type_display = g["service_type"].replace("_", " ").title()
+        listing = ", ".join(
+            f"{c['merchant']} (${c['amount_per_period']:.2f}/{c['cadence']})" for c in g["merchants"]
+        )
+        explanation_parts.append(
+            f"{type_display} — {listing}; cheapest is {g['cheapest']['merchant']} at ${g['saving']:.2f}/month"
+        )
+    groups_noun = "category" if len(groups_sorted) == 1 else "categories"
+
+    return {
+        "key": "subscriptions",
+        "family": "subscriptions",
+        "method": "subscription_price",
+        "title": f"Subscriptions: about ${total_saving:.2f}/month less",
+        "explanation": (
+            f"You have overlapping subscriptions in {len(groups_sorted)} {groups_noun}. "
+            + "; ".join(explanation_parts) + "."
+        ),
+        "groups": [
+            {
+                "service_type": g["service_type"],
+                "merchants": [
+                    {"merchant": c["merchant"], "monthly_equivalent": c["monthly_equivalent"], "cadence": c["cadence"]}
+                    for c in g["merchants"]
+                ],
+                "cheapest_merchant": g["cheapest"]["merchant"],
+                "saving": round(g["saving"], 2),
+            }
+            for g in groups_sorted
+        ],
+        "estimated_monthly_saving": round(total_saving, 2),
+        "estimated_annual_saving": round(total_saving * 12, 2),
+        "period": None,
+        "confidence": round(combined_confidence, 2),
+        "confidence_label": _conf_label(combined_confidence),
+        "supporting_transactions": [tid for g in groups for tid in g["supporting_ids"]],
+    }
+
+
+def _fees_candidate(
+    ledger: list[dict], global_eligible: list[str], pct_uncat: float, total_monthly_spend: float
+) -> dict | None:
+    """Fees and interest are waste, not a habit — there's no 'fewer fees'
+    lifestyle cut, so this always targets $0 rather than comparing against a
+    lower month or reducing a purchase count."""
+    tagged = [(t, fee_subtype(t["description"])) for t in ledger if t["type"] == TransactionType.debit]
+    tagged = [(t, s) for t, s in tagged if s]
+    if not tagged:
+        return None
+
+    pattern_txns = [t for t, _ in tagged]
+    months = _pattern_eligible_months(ledger, pattern_txns, global_eligible)
+    window = months[-6:]
+    if len(window) < 3:
+        return None
+
+    recent_months = window[-3:]
+    recent = [(t, s) for t, s in tagged if t["month"] in recent_months]
+    if not recent:
+        return None
+
+    saving = round(sum(t["amount"] for t, _ in recent) / len(recent_months), 2)
+    if not _clears_materiality(saving, _MIN_SAVING, total_monthly_spend):
+        return None
+
+    supporting = [t for t, _ in recent]
+    confidence = _score_confidence(len(window), len(supporting), pct_uncat, "full_elimination")
+    if confidence < _CONFIDENCE_FLOOR:
+        return None
+
+    subtype_totals: dict[str, float] = defaultdict(float)
+    for t, s in recent:
+        subtype_totals[s] += t["amount"]
+    top_subtype = max(subtype_totals, key=subtype_totals.get)
+
+    return {
+        "key": "fees",
+        "family": "fees",
+        "method": "full_elimination",
+        "title": f"Bank fees: about ${saving:.2f}/month avoidable",
+        "explanation": (
+            f"You paid ${saving:.2f}/month in {FEE_SUBTYPE_DISPLAY.get(top_subtype, top_subtype)} over the "
+            f"last 3 complete months. These are avoidable with no change in how you spend — target $0."
+        ),
+        "recent_monthly": saving,
+        "target_monthly": 0.0,
+        "estimated_monthly_saving": saving,
+        "period": {"start": window[0], "end": window[-1]},
+        "confidence": round(confidence, 2),
+        "confidence_label": _conf_label(confidence),
+        "supporting_transactions": [t["id"] for t in supporting],
+    }
 
 
 # ─── Top-level entry points ────────────────────────────────────────────────────
 
 def _all_candidates(session: Session, user_id: int, today: date) -> tuple[list[dict], dict]:
-    """Every qualifying candidate across all four families, uncapped and
+    """Every qualifying candidate across all five families, uncapped and
     un-deduped by family. `meta` carries the status dict for an early gate
     (insufficient_data/needs_review); empty dict means candidates is usable."""
     ledger = load_ledger(session, user_id)
@@ -417,18 +551,24 @@ def _all_candidates(session: Session, user_id: int, today: date) -> tuple[list[d
     if unc["over"]:
         return [], {"status": "needs_review"}
     pct_uncat = unc["pct_count"]
+    total_monthly_spend = _total_monthly_spend(ledger, global_eligible)
 
     commitment_ids = _commitment_txn_ids(ledger, today)
 
     candidates: list[dict] = []
-    dining = _dining_candidate(ledger, global_eligible, pct_uncat, commitment_ids)
+    dining = _dining_candidate(ledger, global_eligible, pct_uncat, commitment_ids, total_monthly_spend)
     if dining:
         candidates.append(dining)
-    rideshare = _rideshare_candidate(ledger, global_eligible, pct_uncat, commitment_ids)
+    rideshare = _rideshare_candidate(ledger, global_eligible, pct_uncat, commitment_ids, total_monthly_spend)
     if rideshare:
         candidates.append(rideshare)
-    candidates.extend(_subscription_candidates(ledger, today, pct_uncat))
-    candidates.extend(_habit_candidates(ledger, global_eligible, pct_uncat, commitment_ids))
+    subscriptions = _subscriptions_candidate(ledger, today, pct_uncat, total_monthly_spend)
+    if subscriptions:
+        candidates.append(subscriptions)
+    fees = _fees_candidate(ledger, global_eligible, pct_uncat, total_monthly_spend)
+    if fees:
+        candidates.append(fees)
+    candidates.extend(_habit_candidates(ledger, global_eligible, pct_uncat, commitment_ids, total_monthly_spend))
     return candidates, {}
 
 
@@ -476,8 +616,9 @@ TOOLS = [
         "description": (
             "Evidence-backed savings suggestions computed from the user's own "
             "transactions (dining, subscription overlap, rideshare, frequent small "
-            "purchases). Use for 'how can I spend less / save money' questions. "
-            "Never invent suggestions beyond what this tool returns."
+            "purchases, avoidable bank fees and interest). Only surfaces suggestions "
+            "material enough to be worth acting on. Use for 'how can I spend less / "
+            "save money' questions. Never invent suggestions beyond what this tool returns."
         ),
         "input_schema": {"type": "object", "properties": {}},
     },

@@ -47,16 +47,18 @@ _INTEREST_CHARGE = [
     r"\bpurchase\s*interest\b",
 ]
 
-_FEE_SUBTYPES: list[tuple[str, list[str]]] = [
+# Public — reused by recommendation_engine.py's fees & interest pattern, not
+# just the Financial Profile metric below.
+FEE_SUBTYPES: list[tuple[str, list[str]]] = [
     ("penalty_fees", _PENALTY_FEE),
     ("bank_fees", _BANK_FEE),
     ("card_fees", _CARD_FEE),
     ("interest", _INTEREST_CHARGE),
 ]
 
-_FEE_INTEREST = [p for _, patterns in _FEE_SUBTYPES for p in patterns]
+_FEE_INTEREST = [p for _, patterns in FEE_SUBTYPES for p in patterns]
 
-_FEE_SUBTYPE_DISPLAY = {
+FEE_SUBTYPE_DISPLAY = {
     "penalty_fees": "overdraft and late fees",
     "bank_fees": "bank fees",
     "card_fees": "card fees",
@@ -120,8 +122,8 @@ def _matches_any(desc: str, patterns: list[str]) -> bool:
     return any(re.search(p, desc, re.IGNORECASE) for p in patterns)
 
 
-def _fee_subtype(description: str) -> str | None:
-    for subtype, patterns in _FEE_SUBTYPES:
+def fee_subtype(description: str) -> str | None:
+    for subtype, patterns in FEE_SUBTYPES:
         if _matches_any(description, patterns):
             return subtype
     return None
@@ -759,7 +761,7 @@ def _fees_and_interest(ledger: list[dict], today: date) -> dict:
         return _insufficient("Import at least one statement.")
 
     debits = [t for t in ledger if t["type"] == TransactionType.debit]
-    matched = [(t, _fee_subtype(t["description"])) for t in debits]
+    matched = [(t, fee_subtype(t["description"])) for t in debits]
     matched = [(t, s) for t, s in matched if s]
 
     year_start = date(today.year, 1, 1)
@@ -804,7 +806,7 @@ def _fees_and_interest(ledger: list[dict], today: date) -> dict:
         headline = f"Fees & interest paid: ${ytd_total:,.0f} this year"
         narrative = (
             f"You've paid ${ytd_total:,.0f} in fees and interest YTD, largely "
-            f"{_FEE_SUBTYPE_DISPLAY.get(top['sub_type'], top['sub_type'])} (${top['ytd_total']:,.0f})."
+            f"{FEE_SUBTYPE_DISPLAY.get(top['sub_type'], top['sub_type'])} (${top['ytd_total']:,.0f})."
         )
 
     return _ok(conf, headline, narrative, {

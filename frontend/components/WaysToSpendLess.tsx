@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { acceptRecommendation, deleteGoal, dismissRecommendation, getRecommendations } from "@/lib/api";
 import { track } from "@/lib/track";
+import SectionCard from "@/components/SectionCard";
 import type {
   SavingsGoalTracking,
   SavingsRecommendation,
@@ -169,7 +170,11 @@ export default function WaysToSpendLess() {
   const hasCards = data.recommendations.length > 0 || data.goals.length > 0;
 
   return (
-    <div>
+    <SectionCard
+      title="Ways to spend less"
+      description="Specific, evidence-backed suggestions from your own spending."
+      accent="amber"
+    >
       {data.status === "insufficient_data" && (
         <p className="text-sm text-gray-500">
           Import {data.months_needed} more complete month{data.months_needed === 1 ? "" : "s"} to get
@@ -210,6 +215,6 @@ export default function WaysToSpendLess() {
           Undo dismiss
         </button>
       )}
-    </div>
+    </SectionCard>
   );
 }

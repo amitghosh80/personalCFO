@@ -84,7 +84,10 @@ def _subscription_month(make_txn, ym: str, day: int, merchant: str, amount: floa
              expense_subcategory="streaming", source_file_hash=f"sub-{ym}")
 
 
-def test_subscription_overlap_worked_example_matches_spec_exactly(make_txn):
+def test_single_group_subscription_saving_is_below_new_materiality_floor(make_txn):
+    """The original spec worked example ($17.99/$10.99/$7.99, saving $7.99) is
+    now below the $10 subscription floor on its own — it only ever surfaces
+    as part of a combined total (see the combined test below)."""
     months = ["2026-06", "2026-07", "2026-08"]
     for ym in months:
         _pad_month(make_txn, ym)
@@ -93,10 +96,27 @@ def test_subscription_overlap_worked_example_matches_spec_exactly(make_txn):
         _subscription_month(make_txn, ym, 9, "DISNEY PLUS", 7.99)
 
     result = _get(make_txn.__self_session__, today=date(2026, 9, 15))
+    keys = [c["key"] for c in result["recommendations"]]
+    assert "subscriptions" not in keys
+
+
+def test_combined_subscription_groups_sum_into_one_card(make_txn):
+    """Two overlap groups (video, music) both qualify — one combined card
+    sums both cheapest-in-group savings, not just the larger group alone."""
+    months = ["2026-06", "2026-07", "2026-08"]
+    for ym in months:
+        _pad_month(make_txn, ym)
+        _subscription_month(make_txn, ym, 5, "NETFLIX.COM", 17.99)
+        _subscription_month(make_txn, ym, 7, "HULU 123 LLC", 10.99)
+        _subscription_month(make_txn, ym, 9, "SPOTIFY USA", 12.99)
+        _subscription_month(make_txn, ym, 11, "TIDAL MUSIC", 9.99)
+
+    result = _get(make_txn.__self_session__, today=date(2026, 9, 15))
     assert result["status"] == "ok"
-    sub = next(c for c in result["recommendations"] if c["key"] == "subscriptions:video")
-    assert sub["estimated_monthly_saving"] == 7.99
-    assert sub["estimated_annual_saving"] == 95.88
+    sub = next(c for c in result["recommendations"] if c["key"] == "subscriptions")
+    assert sub["estimated_monthly_saving"] == round(10.99 + 9.99, 2)
+    assert sub["estimated_annual_saving"] == round((10.99 + 9.99) * 12, 2)
+    assert {g["service_type"] for g in sub["groups"]} == {"video", "music"}
 
 
 def test_netflix_and_spotify_are_not_reported_as_overlap(make_txn):
@@ -108,8 +128,7 @@ def test_netflix_and_spotify_are_not_reported_as_overlap(make_txn):
 
     result = _get(make_txn.__self_session__, today=date(2026, 9, 15))
     keys = [c["key"] for c in result["recommendations"]]
-    assert "subscriptions:video" not in keys
-    assert "subscriptions:music" not in keys
+    assert "subscriptions" not in keys
 
 
 def test_netflix_and_hulu_are_reported_as_overlap(make_txn):
@@ -121,7 +140,7 @@ def test_netflix_and_hulu_are_reported_as_overlap(make_txn):
 
     result = _get(make_txn.__self_session__, today=date(2026, 9, 15))
     keys = [c["key"] for c in result["recommendations"]]
-    assert "subscriptions:video" in keys
+    assert "subscriptions" in keys
 
 
 def test_uber_eats_stored_as_rideshare_is_not_counted_as_a_ride(make_txn):
@@ -252,3 +271,52 @@ def test_insufficient_data_status_under_three_eligible_months(make_txn):
     result = _get(make_txn.__self_session__, today=date(2026, 7, 15))
     assert result["status"] == "insufficient_data"
     assert result["recommendations"] == []
+
+
+def test_absolute_floor_of_30_suppresses_a_saving_that_used_to_clear_15(make_txn):
+    """A ~$17.67/month dining saving cleared the original $15 floor but must
+    be suppressed under the new $30 floor."""
+    months = ["2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07"]
+    totals = [65.0, 60.0, 68.0, 80.0, 86.0, 82.0]
+    for ym, total in zip(months, totals):
+        _dining_month(make_txn, ym, total)
+
+    result = _get(make_txn.__self_session__, today=date(2026, 8, 15))
+    keys = [c["key"] for c in result["recommendations"]]
+    assert "dining" not in keys
+
+
+def test_relative_floor_suppresses_a_saving_that_clears_the_absolute_floor(make_txn):
+    """A ~$35/month dining saving clears the $30 absolute floor on its own,
+    but not when the user's total monthly spend is ~$10,000+ (1% = ~$100)."""
+    months = ["2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07"]
+    totals = [110.3, 102.2, 115.7, 139.9, 150.6, 145.3]
+    for ym, total in zip(months, totals):
+        _dining_month(make_txn, ym, total)
+        make_txn(day=f"{ym}-15", amount=10000.0, txn_type=TransactionType.debit,
+                 description="RENT PAYMENT", expense_category="housing",
+                 expense_subcategory="rent", source_file_hash=f"pad-{ym}")
+
+    result = _get(make_txn.__self_session__, today=date(2026, 8, 15))
+    keys = [c["key"] for c in result["recommendations"]]
+    assert "dining" not in keys
+
+
+def test_fees_pattern_targets_zero_and_sums_fee_transactions(make_txn):
+    months = ["2026-06", "2026-07", "2026-08"]
+    for ym in months:
+        _pad_month(make_txn, ym)
+        make_txn(day=f"{ym}-10", amount=35.0, txn_type=TransactionType.debit,
+                 description="OVERDRAFT FEE", expense_category="financial",
+                 expense_subcategory="bank_fees", source_file_hash=f"pad-{ym}")
+    make_txn(day="2026-08-20", amount=29.0, txn_type=TransactionType.debit,
+             description="LATE PAYMENT FEE", expense_category="financial",
+             expense_subcategory="bank_fees", source_file_hash="pad-2026-08")
+
+    result = _get(make_txn.__self_session__, today=date(2026, 9, 15))
+    fees = next((c for c in result["recommendations"] if c["key"] == "fees"), None)
+    assert fees is not None
+    assert fees["method"] == "full_elimination"
+    assert fees["target_monthly"] == 0.0
+    assert fees["estimated_monthly_saving"] == round((35.0 * 3 + 29.0) / 3, 2)
+    assert fees["family"] == "fees"
