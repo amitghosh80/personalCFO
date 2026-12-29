@@ -7,6 +7,7 @@ from ..database import get_session
 from ..dependencies import get_current_user
 from ..models.import_job import ImportJob, ImportStatus
 from ..models.insight import Insight
+from ..models.savings_goal import SavingsGoal
 from ..models.transaction import IncomeCategory, Transaction, TransactionType
 from ..models.user import User
 from ..services.encryption import decrypt
@@ -294,8 +295,9 @@ def clear_all_data(
     txns = session.exec(select(Transaction).where(Transaction.user_id == current_user.id)).all()
     jobs = session.exec(select(ImportJob).where(ImportJob.user_id == current_user.id)).all()
     insights = session.exec(select(Insight).where(Insight.user_id == current_user.id)).all()
+    goals = session.exec(select(SavingsGoal).where(SavingsGoal.user_id == current_user.id)).all()
 
-    for row in (*txns, *jobs, *insights):
+    for row in (*txns, *jobs, *insights, *goals):
         session.delete(row)
 
     # Wiping the ledger returns the account to the AMI-66 eligibility

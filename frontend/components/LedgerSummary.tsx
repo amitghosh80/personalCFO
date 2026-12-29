@@ -6,6 +6,7 @@ import { getLedgerSummary, getSummaryInsights } from "@/lib/api";
 import MonthlyBreakdown from "@/components/MonthlyBreakdown";
 import InsightsPanel from "@/components/InsightsPanel";
 import FinancialProfile from "@/components/FinancialProfile";
+import WaysToSpendLess from "@/components/WaysToSpendLess";
 import SectionCard from "@/components/SectionCard";
 import type { DashboardInsight, LedgerSummary as LedgerSummaryType } from "@/lib/types";
 
@@ -48,6 +49,16 @@ export default function LedgerSummary() {
       </div>
 
       <FinancialProfile />
+
+      {!empty && (
+        <SectionCard
+          title="Ways to spend less"
+          description="Specific, evidence-backed suggestions from your own spending."
+          accent="amber"
+        >
+          <WaysToSpendLess />
+        </SectionCard>
+      )}
 
       {insights.length > 0 && (
         <SectionCard

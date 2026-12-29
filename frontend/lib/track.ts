@@ -10,7 +10,13 @@ export type VitalsFunnelEvent =
   | "profile_estimated_viewed"
   | "statement_import_started"
   | "statement_import_completed"
-  | "import_cta_clicked";
+  | "import_cta_clicked"
+  | "savings_section_viewed"
+  | "savings_card_viewed"
+  | "savings_card_accepted"
+  | "savings_card_dismissed"
+  | "savings_dismiss_undo"
+  | "savings_goal_state_viewed";
 
 export function track(event: VitalsFunnelEvent, props?: Record<string, unknown>): void {
   if (process.env.NODE_ENV !== "production") {

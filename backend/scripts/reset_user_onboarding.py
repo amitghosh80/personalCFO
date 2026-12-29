@@ -20,7 +20,7 @@ import sys
 from sqlmodel import Session, select
 
 from app.database import get_engine
-from app.models import FinancialVitals, ImportJob, Insight, Transaction, User
+from app.models import FinancialVitals, ImportJob, Insight, SavingsGoal, Transaction, User
 
 
 def resolve_user(session: Session, identifier: str) -> User:
@@ -45,12 +45,14 @@ def main() -> None:
         txns = session.exec(select(Transaction).where(Transaction.user_id == user.id)).all()
         jobs = session.exec(select(ImportJob).where(ImportJob.user_id == user.id)).all()
         insights = session.exec(select(Insight).where(Insight.user_id == user.id)).all()
+        goals = session.exec(select(SavingsGoal).where(SavingsGoal.user_id == user.id)).all()
         vitals = session.exec(select(FinancialVitals).where(FinancialVitals.user_id == user.id)).first()
 
         print(f"User: {user.email} (id={user.id})")
         print(f"  transactions to delete: {len(txns)}")
         print(f"  import jobs to delete:  {len(jobs)}")
         print(f"  insights to delete:     {len(insights)}")
+        print(f"  savings goals to delete: {len(goals)}")
         print(f"  financial vitals row:   {'yes' if vitals else 'no'}")
         print(f"  vitals_prompt_dismissed_at: {user.vitals_prompt_dismissed_at}")
 
@@ -58,7 +60,7 @@ def main() -> None:
             print("\nDry run -- no changes made. Re-run with --yes to apply.")
             return
 
-        for row in (*txns, *jobs, *insights):
+        for row in (*txns, *jobs, *insights, *goals):
             session.delete(row)
         if vitals is not None:
             session.delete(vitals)

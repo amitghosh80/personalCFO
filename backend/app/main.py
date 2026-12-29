@@ -22,6 +22,7 @@ from .routers import financial_profile
 from .routers import financial_vitals
 from .routers import sandbox
 from .routers import home
+from .routers import recommendations
 
 configure_logging()
 init_error_reporting(_get_settings())
@@ -59,6 +60,7 @@ app.include_router(financial_profile.router)
 app.include_router(financial_vitals.router)
 app.include_router(sandbox.router)
 app.include_router(home.router)
+app.include_router(recommendations.router)
 
 
 @app.on_event("startup")

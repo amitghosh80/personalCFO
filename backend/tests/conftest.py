@@ -51,6 +51,8 @@ def _make_txn(
     is_duplicate: bool = False,
     is_ambiguous: bool = False,
     source_file_hash: str = "hash1",
+    institution: str | None = None,
+    account_last4: str | None = None,
 ) -> Transaction:
     t = Transaction(
         user_id=TEST_USER_ID,
@@ -67,6 +69,8 @@ def _make_txn(
         income_category=income_category,
         is_duplicate=is_duplicate,
         is_ambiguous=is_ambiguous,
+        institution=institution,
+        account_last4=account_last4,
     )
     session.add(t)
     session.commit()

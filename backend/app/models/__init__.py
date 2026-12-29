@@ -9,6 +9,7 @@ from .feedback import Feedback
 from .password_reset_token import PasswordResetToken
 from .financial_vitals import FinancialVitals
 from .home import Home, MortgageStatement, HomeValueEstimate
+from .savings_goal import SavingsGoal
 
 __all__ = [
     "Transaction", "TransactionType", "IncomeCategory",
@@ -24,4 +25,5 @@ __all__ = [
     "Home",
     "MortgageStatement",
     "HomeValueEstimate",
+    "SavingsGoal",
 ]

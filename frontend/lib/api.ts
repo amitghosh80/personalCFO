@@ -15,6 +15,8 @@ import type {
   MortgageStatement,
   MortgageStatementUploadResult,
   Observation,
+  SavingsGoalTracking,
+  SavingsRecommendationsResponse,
   TaxonomyResponse,
   Transaction,
   UncategorizedAlert,
@@ -482,4 +484,32 @@ export async function fetchAutomatedHomeValue(
 export async function getHomeEquityTimeline(homeId: number): Promise<HomeEquityTimeline> {
   const res = await apiFetch(`/api/homes/${homeId}/equity-timeline`);
   return handleResponse<HomeEquityTimeline>(res);
+}
+
+// ─── Savings Recommendations ────────────────────────────────────────────────
+
+export async function getRecommendations(): Promise<SavingsRecommendationsResponse> {
+  const res = await apiFetch("/api/recommendations");
+  return handleResponse<SavingsRecommendationsResponse>(res);
+}
+
+export async function acceptRecommendation(key: string): Promise<SavingsGoalTracking> {
+  const res = await apiFetch(`/api/recommendations/${encodeURIComponent(key)}/accept`, {
+    method: "POST",
+  });
+  return handleResponse<SavingsGoalTracking>(res);
+}
+
+export async function dismissRecommendation(
+  key: string
+): Promise<{ id: number; key: string; status: string; responded_at: string }> {
+  const res = await apiFetch(`/api/recommendations/${encodeURIComponent(key)}/dismiss`, {
+    method: "POST",
+  });
+  return handleResponse(res);
+}
+
+export async function deleteGoal(goalId: number): Promise<{ id: number; status: string }> {
+  const res = await apiFetch(`/api/recommendations/goals/${goalId}`, { method: "DELETE" });
+  return handleResponse(res);
 }

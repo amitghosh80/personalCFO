@@ -30,6 +30,13 @@ const ACCENTS = {
     description: "text-emerald-600",
     dot: "bg-emerald-500",
   },
+  amber: {
+    card: "border-amber-200",
+    header: "bg-amber-50 border-amber-100",
+    title: "text-amber-900",
+    description: "text-amber-600",
+    dot: "bg-amber-500",
+  },
 } as const;
 
 export type SectionAccent = keyof typeof ACCENTS;

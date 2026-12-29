@@ -1,8 +1,9 @@
 from datetime import date
 from types import SimpleNamespace
 
+from app.config import get_settings
 from app.models.transaction import TransactionType
-from app.services import chat_service
+from app.services import chat_service, recommendation_engine
 from tests.conftest import TEST_USER_ID
 
 TODAY = date(2026, 6, 6)
@@ -170,3 +171,45 @@ def test_system_prompt_handles_empty_ledger(make_txn):
     ])
     chat_service.answer_question(s, TEST_USER_ID, "what did I spend?", [], client=client, model="m", today=TODAY)
     assert client.calls[0]["system"]  # built without error
+
+
+def test_savings_recommendations_tool_matches_direct_engine_call(make_txn):
+    """AMI-87 acceptance criterion #9: Ask CFO's numbers must match a direct
+    call to the same engine — the chat tool is a thin pass-through, never its
+    own source of truth."""
+    settings = get_settings()
+    original = settings.savings_recommendations_enabled
+    settings.savings_recommendations_enabled = True
+    try:
+        s = make_txn.__self_session__
+        for ym, total in zip(
+            ["2026-02", "2026-03", "2026-04", "2026-05"],
+            [200.0, 190.0, 210.0, 220.0],
+        ):
+            for i in range(5):
+                make_txn(day=f"{ym}-{10 + i:02d}", amount=round(total / 5, 2), txn_type=TransactionType.debit,
+                         description=f"BISTRO {i}", expense_category="food_and_drink",
+                         expense_subcategory="restaurant", source_file_hash=f"pad-{ym}")
+            make_txn(day=f"{ym}-01", amount=1.0, txn_type=TransactionType.debit,
+                     description="PADDING", expense_category="utilities", source_file_hash=f"pad-{ym}")
+            last_day = {"02": 28, "03": 31, "04": 30, "05": 31}[ym[-2:]]
+            make_txn(day=f"{ym}-{last_day}", amount=1.0, txn_type=TransactionType.debit,
+                     description="PADDING", expense_category="utilities", source_file_hash=f"pad-{ym}")
+
+        direct = recommendation_engine.get_recommendations(s, TEST_USER_ID, today=date(2026, 6, 1))
+
+        client = FakeClient([
+            SimpleNamespace(stop_reason="tool_use", content=[
+                _tool_block("t1", "savings_recommendations", {})]),
+            SimpleNamespace(stop_reason="end_turn", content=[_text_block("Here's what I found.")]),
+        ])
+        out = chat_service.answer_question(
+            s, TEST_USER_ID, "How can I cut my spending?", [], client=client, model="m", today=date(2026, 6, 1))
+
+        tool_result = out["tools_used"][0]["result"]
+        assert tool_result["status"] == direct["status"]
+        assert [c["key"] for c in tool_result["recommendations"]] == [c["key"] for c in direct["recommendations"]]
+        for a, b in zip(tool_result["recommendations"], direct["recommendations"]):
+            assert a["estimated_monthly_saving"] == b["estimated_monthly_saving"]
+    finally:
+        settings.savings_recommendations_enabled = original

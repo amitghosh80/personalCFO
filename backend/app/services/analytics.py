@@ -12,6 +12,7 @@ from datetime import date, timedelta
 
 from sqlmodel import Session, select
 
+from ..config import get_settings
 from ..models.transaction import Transaction, TransactionType
 from ..services.encryption import decrypt
 from ..services.expense_categorizer import (
@@ -75,6 +76,8 @@ def load_ledger(session: Session, user_id: int) -> list[dict]:
             "expense_category": t.expense_category or "other",
             "expense_subcategory": t.expense_subcategory or "other",
             "source_file_hash": t.source_file_hash,
+            "institution": t.institution,
+            "account_last4": t.account_last4,
         })
     return result
 
@@ -791,6 +794,8 @@ def starter_questions(session: Session, user_id: int) -> list[str]:
         "What subscriptions am I paying for?",
         "Did I save money last month?",
     ]
+    if get_settings().savings_recommendations_enabled:
+        questions.append("How can I cut my spending?")
     income_cats = {
         t["income_category"] for t in txns
         if t["type"] == TransactionType.credit and (t["is_income_candidate"] or t["income_confirmed"])

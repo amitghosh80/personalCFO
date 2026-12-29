@@ -12,13 +12,16 @@ from sqlmodel import Session
 from ..config import get_settings
 from .analytics import TOOLS as _ANALYTICS_TOOLS, data_coverage, dispatch_tool as _dispatch_analytics_tool, uncategorized_status
 from .home_equity_service import TOOLS as _HOME_TOOLS, TOOL_NAMES as _HOME_TOOL_NAMES, dispatch_tool as _dispatch_home_tool
+from .recommendation_engine import TOOLS as _REC_TOOLS, TOOL_NAMES as _REC_TOOL_NAMES, dispatch_tool as _dispatch_rec_tool
 
-TOOLS = _ANALYTICS_TOOLS + _HOME_TOOLS
+TOOLS = _ANALYTICS_TOOLS + _HOME_TOOLS + _REC_TOOLS
 
 
 def dispatch_tool(session: Session, user_id: int, name: str, tool_input: dict, today: date | None = None) -> dict:
     if name in _HOME_TOOL_NAMES:
         return _dispatch_home_tool(session, user_id, name, tool_input, today)
+    if name in _REC_TOOL_NAMES:
+        return _dispatch_rec_tool(session, user_id, name, tool_input, today)
     return _dispatch_analytics_tool(session, user_id, name, tool_input, today)
 
 SYSTEM_PROMPT = """You are the analyst inside a personal finance app. You answer \
@@ -62,7 +65,11 @@ already discards the source document after parsing and importing it again would 
 not add statement-level detail.
 - When a figure depends on auto-categorization or unconfirmed income, add a brief \
 caveat (e.g. "based on auto-categorization").
-- Give descriptive analysis only. Do not give financial, tax, or legal advice.
+- Give descriptive analysis only. Do not give financial, tax, or legal advice. The \
+one exception: if asked how to cut spending or save money, call \
+savings_recommendations and present its cards as options, using only its numbers, \
+period, and transaction counts. Do not add your own suggestions, outside prices, \
+or generic budgeting tips beyond what the tool returns.
 Be concise and use plain dollar figures."""
 
 

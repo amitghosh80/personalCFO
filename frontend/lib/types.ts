@@ -565,3 +565,57 @@ export interface HomeEquityTimeline {
   summary: HomeEquitySummary;
   timeline: HomeEquityPoint[];
 }
+
+// ─── Savings Recommendations ───────────────────────────────────────────────
+
+export interface SavingsRecommendation {
+  key: string;
+  family: "dining" | "rideshare" | "subscriptions" | "habit";
+  method: "lower_month" | "fewer_purchases" | "subscription_price";
+  title: string;
+  explanation: string;
+  estimated_monthly_saving: number;
+  estimated_annual_saving?: number;
+  period: { start: string; end: string } | null;
+  confidence: number;
+  confidence_label: "high" | "medium" | "low";
+  supporting_transactions: number[];
+  recent_monthly?: number;
+  target_monthly?: number;
+  target_month?: string;
+  purchases_removed?: number;
+  median_purchase?: number;
+  service_type?: string;
+  merchants?: { merchant: string; monthly_equivalent: number; cadence: string }[];
+  grocery_context?: { total: number; note: string };
+  transit_context?: { median_fare: number; fare_count: number };
+}
+
+export type SavingsGoalState = "waiting" | "met" | "partly_there" | "no_change";
+
+export interface SavingsGoalMeasuredMonth {
+  month: string;
+  actual_monthly: number;
+  state: SavingsGoalState;
+}
+
+export interface SavingsGoalTracking {
+  id: number;
+  key: string;
+  status: "active" | "dismissed" | "completed" | "stopped";
+  state: SavingsGoalState;
+  baseline_monthly: number;
+  target_monthly: number;
+  tracked_months: string[];
+  measured: SavingsGoalMeasuredMonth[];
+  snapshot: SavingsRecommendation | null;
+  responded_at: string;
+  closed_at: string | null;
+}
+
+export interface SavingsRecommendationsResponse {
+  status: "ok" | "insufficient_data" | "needs_review" | "none_found" | "disabled";
+  months_needed?: number;
+  recommendations: SavingsRecommendation[];
+  goals: SavingsGoalTracking[];
+}

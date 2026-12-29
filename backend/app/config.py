@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     # (https://rentcast.io). Empty key disables the automated estimate endpoint
     # — manual value entry always works regardless.
     rentcast_api_key: str = ""
+    # AMI-87: Savings Recommendations. Staged manual rollout — flip on for
+    # your own account first, verify against real statements, then enable
+    # for everyone. One global switch; no per-user mechanism exists.
+    savings_recommendations_enabled: bool = False
 
     class Config:
         env_file = ".env"

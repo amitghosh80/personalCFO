@@ -30,7 +30,7 @@ TAXONOMY: dict[str, list[str]] = {
     "food_and_drink": ["groceries", "restaurant", "fast_food", "coffee", "alcohol", "other"],
     "transportation": ["gas", "auto_service", "auto_parts", "parking_tolls", "public_transit", "rideshare", "registration", "other"],
     "travel": ["flights", "lodging", "rental_car", "other"],
-    "shopping": ["clothing", "electronics", "home_goods", "online_marketplace", "department_store", "sporting_goods", "general_merchandise", "other"],
+    "shopping": ["clothing", "electronics", "home_goods", "online_marketplace", "department_store", "sporting_goods", "general_merchandise", "convenience_store", "other"],
     "entertainment": ["movies_tv", "events", "video_games", "gambling", "hobbies", "other"],
     "subscriptions": ["streaming", "software", "news", "memberships", "other"],
     "health": ["doctor", "dental", "vision", "pharmacy", "mental_health", "fitness", "other"],
@@ -110,6 +110,7 @@ SUBCATEGORY_DISPLAY: dict[str, str] = {
     "department_store": "Department Stores",
     "sporting_goods": "Sporting Goods",
     "general_merchandise": "General Merchandise",
+    "convenience_store": "Convenience Stores",
     "movies_tv": "Movies & TV",
     "events": "Events & Tickets",
     "video_games": "Video Games",
@@ -176,6 +177,63 @@ def primary_display(primary: str) -> str:
 
 def subcategory_display(subcategory: str) -> str:
     return SUBCATEGORY_DISPLAY.get(subcategory, subcategory.replace("_", " ").title())
+
+
+# ─── Delivery merchants ───────────────────────────────────────────────────────
+# Shared by the "restaurant" rule below and by the recommendation engine, which
+# needs its own independent guard against already-stored rows: categorization
+# happens once at import, so a regex fix here doesn't retroactively correct a
+# transaction that was mis-tagged before the fix shipped (e.g. historical
+# "UBER *EATS" rows stored as rideshare).
+_DELIVERY_PATTERNS: list[str] = [
+    r"doordash", r"uber\s*\*?\s*eat", r"grubhub", r"postmates", r"seamless", r"caviar\b",
+    r"chownow", r"toast\s*tab", r"tst\*",
+]
+_DELIVERY_RE: list["re.Pattern"] = [re.compile(p, re.IGNORECASE) for p in _DELIVERY_PATTERNS]
+
+
+def is_delivery_order(description: str) -> bool:
+    """True for food-delivery platforms (DoorDash, Uber Eats, etc.), independent
+    of whatever subcategory the row was actually stored with."""
+    return any(p.search(description) for p in _DELIVERY_RE)
+
+
+# ─── Subscription service types ───────────────────────────────────────────────
+# Finer than the stored "streaming"/"software" subcategories — used only by the
+# savings-recommendation engine's subscription-overlap detector, which needs to
+# tell Netflix (video) apart from Spotify (music) even though both are stored
+# as "streaming", and needs to catch cloud-storage merchants that are stored
+# under "software", not "streaming". Amazon Prime/Music/Video and Apple One are
+# deliberately left out: both are bundles, so "cancel one, save X" math doesn't
+# apply to them.
+_SERVICE_TYPE_RULES: list[tuple[str, list[str]]] = [
+    ("video", [
+        r"netflix", r"hulu\b", r"disney\+?", r"hbo\s*(max|now)", r"\bmax\b\s*stream",
+        r"peacock\b", r"paramount\+?", r"apple\s*tv\b", r"youtube\s*(premium|tv)",
+    ]),
+    ("music", [
+        r"spotify", r"apple\s*music", r"\bpandora\b(?!\s*\d{5,})", r"\btidal\b", r"\bdeezer\b",
+    ]),
+    ("audiobooks", [r"audible\b"]),
+    ("cloud_storage", [r"icloud\+?", r"dropbox", r"google\s*one\b"]),
+    ("news", [r"nytimes", r"\bwsj\b", r"washington\s*post", r"\bthe\s*economist\b", r"\bsubstack\b"]),
+]
+_SERVICE_TYPE_COMPILED: list[tuple[str, list["re.Pattern"]]] = [
+    (t, [re.compile(p, re.IGNORECASE) for p in pats]) for t, pats in _SERVICE_TYPE_RULES
+]
+_BUNDLE_RE = re.compile(r"amazon\s*(prime|music|video)|apple\s*(one\b|arcade)", re.IGNORECASE)
+
+
+def subscription_service_type(description: str) -> str | None:
+    """Finer-grained subscription type for overlap detection, or None if the
+    merchant isn't recognized or is a bundle (can't attribute a clean saving to
+    cancelling just one part of it)."""
+    if _BUNDLE_RE.search(description):
+        return None
+    for service_type, patterns in _SERVICE_TYPE_COMPILED:
+        if any(p.search(description) for p in patterns):
+            return service_type
+    return None
 
 
 # ─── Rules ───────────────────────────────────────────────────────────────────
@@ -327,8 +385,7 @@ _RULES: list[tuple[str, str, list[str]]] = [
         r"\bbeverages?\s*&?\s*more\b", r"\bbevmo\b", r"\btotal\s*wine\b", r"\bdistillery\b",
     ]),
     ("food_and_drink", "restaurant", [
-        r"doordash", r"uber\s*eat", r"grubhub", r"postmates", r"seamless", r"caviar\b",
-        r"chownow", r"toast\s*tab", r"tst\*", r"restaurant", r"eatery", r"bistro", r"brasserie",
+        *_DELIVERY_PATTERNS, r"restaurant", r"eatery", r"bistro", r"brasserie",
         r"tavern", r"diner\b", r"grill\b", r"cantina", r"trattoria", r"steakhouse",
         r"\bsushi\b", r"\bramen\b", r"\bpoke\b", r"\bpho\b", r"\bthai\b", r"\bizakaya\b",
         r"bakery", r"patisserie", r"bar\s*&\s*grill", r"sports\s*bar", r"\bpizza\b",
@@ -351,7 +408,7 @@ _RULES: list[tuple[str, str, list[str]]] = [
         r"autozone", r"o'reilly\s*auto", r"advance\s*auto", r"napa\s*auto", r"\bcarquest\b",
     ]),
     ("transportation", "rideshare", [
-        r"uber\b(?!\s*eat)", r"lyft\b", r"\btaxi\b", r"\bcab\s*co\b",
+        r"uber\b(?!\s*\*?\s*eat)", r"lyft\b", r"\btaxi\b", r"\bcab\s*co\b",
     ]),
     ("transportation", "parking_tolls", [
         r"\btoll\b", r"parking\b", r"ezpass", r"fastrak", r"\bgood\s*to\s*go\b",
@@ -514,6 +571,10 @@ _RULES: list[tuple[str, str, list[str]]] = [
     ]),
     ("shopping", "general_merchandise", [
         r"dollar\s*(tree|general)", r"\bfive\s*below\b", r"\bbig\s*lots\b",
+    ]),
+    ("shopping", "convenience_store", [
+        r"7.eleven\b", r"\bwawa\b", r"\bquiktrip\b", r"cumberland\s*farms",
+        r"casey'?s\s*general", r"kwik\s*trip", r"\bampm\b",
     ]),
 ]
 
